@@ -9,6 +9,7 @@ from safety import open_browser, open_page
 
 ALLOWED_KEYS = ["Tab", "Shift+Tab", "Enter", "Space", "ArrowDown", "ArrowUp"]
 SUCCESS_TEXT = "Request received"
+TEXT_BOXES = ("textbox", "searchbox", "combobox")
 FORM_BLOCKED = "This form was not sent, because Open Door never sends forms on real websites."
 
 # Chrome's internal names for things -> the words a person would hear
@@ -133,7 +134,7 @@ class BlindfoldedBrowser:
                 return await self._describe_focus()
             except Exception:  # the page changed while we were listening
                 await self.page.wait_for_timeout(700)
-        return {"heard": "The page is still loading.", "box": None, "alert": False}
+        return {"heard": "The page is still loading.", "box": None, "alert": False, "landmark": "a loading page"}
 
     async def _describe_focus(self):
         # Ask Chrome for the accessibility info of the focused item.
@@ -150,9 +151,13 @@ class BlindfoldedBrowser:
         name = " ".join(node.get("name", {}).get("value", "").split())[:160]
         value = str(node.get("value", {}).get("value", "")).strip()[:160]
 
+        landmark = None  # a reason to stop and think when moving quickly
         if page["atTop"]:
             heard = f"Top of page. {page['title']}"
+            landmark = "the top of the page"
         else:
+            if role in TEXT_BOXES:
+                landmark = "a text box"
             heard = f"{SPOKEN.get(role, role)}, {name or 'NO NAME'}"
             if value:
                 heard += f", contains '{value}'"
@@ -161,8 +166,10 @@ class BlindfoldedBrowser:
         messages = " ".join(filter(None, [page["alert"], page["status"]]))
         if messages and messages != self._last_messages:
             heard += f". Message: {messages}"
+            landmark = "a message"
         if page["formBlocked"]:
             heard += f". Message: {FORM_BLOCKED}"
+            landmark = "a message"
         new_alert = bool(page["alert"]) and page["alert"] != self._last_alert
         self._last_messages, self._last_alert = messages, page["alert"]
-        return {"heard": heard, "box": page["box"], "alert": new_alert}
+        return {"heard": heard, "box": page["box"], "alert": new_alert, "landmark": landmark}

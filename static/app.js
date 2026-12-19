@@ -93,7 +93,7 @@ $("listen").onclick = () => {
 
 // ---- Live view ----
 
-function showPicture(image, outline, testId, number) {
+function showPicture(image, outline, folder, number) {
   const {box, picture} = steps[number - 1];
   if (!picture) return false;
   image.onload = () => {
@@ -101,7 +101,7 @@ function showPicture(image, outline, testId, number) {
     if (!box) return;
     for (const side of ["left", "top", "width", "height"]) outline.style[side] = `${box[side] * 100}%`;
   };
-  image.src = `/picture/${testId}/${number}.jpg`;
+  image.src = `${folder}/${number}.jpg`;
   image.alt = `The page after step ${number}`;
   image.hidden = false;
   return true;
@@ -122,10 +122,10 @@ function addSteps(test) {
     $("steps").append(row);
     if (!listening) showInLog(row);
   }
-  if (fresh.length && showPicture($("screen"), $("outline"), test.id, steps.length))
+  if (fresh.length && showPicture($("screen"), $("outline"), test.pictures, steps.length))
     $("screen-wait").hidden = true;
   $("counter").textContent = steps.length
-    ? `Step ${steps.length} of up to ${$("counter").dataset.max}` : "Waiting for the first step…";
+    ? `Step ${steps.length} of ${test.total || `up to ${$("counter").dataset.max}`}` : "Waiting for the first step…";
   speakNext();
 }
 
@@ -134,14 +134,18 @@ function reset(test) {
   steps = [];
   $("steps").replaceChildren();
   $("problem-list").replaceChildren();
-  $("run-title").textContent = `Testing: ${test.title}`;
-  $("run-task").textContent = `Task: ${test.task}`;
+  const recorded = Boolean(test.recorded_on);
+  document.body.classList.toggle("replay", recorded);
+  $("playback").hidden = !recorded;
+  $("run-title").textContent = recorded ? test.title : `Testing: ${test.title}`;
+  $("run-task").textContent = `Task: ${test.task}` +
+    (recorded ? `. Recorded on ${test.recorded_on}, and no AI is running now.` : "");
   $("screen").hidden = $("outline").hidden = true;
   $("screen-wait").hidden = false;
   $("screen-wait").textContent = "Opening the website…";
   $("results").hidden = true;
   $("run").hidden = false;
-  $("status").textContent = `Test started. ${$("run-title").textContent}`;
+  $("status").textContent = `${recorded ? "Recorded test" : "Test"} started. ${$("run-title").textContent}`;
   bringIntoView($("run"));
 }
 
@@ -244,7 +248,7 @@ function showEnd(test) {
   $("story").textContent = story;
   $("checked-by").textContent = limit + source;
   $("counter").textContent = `${steps.length} steps in total`;
-  const pictured = steps.length > 0 && showPicture($("key-screen"), $("key-outline"), test.id, key_step);
+  const pictured = steps.length > 0 && showPicture($("key-screen"), $("key-outline"), test.pictures, key_step);
   $("key-figure").hidden = !pictured;
   if (pictured) {
     const label = done ? "Where it finished" : key_step_is_alert ? "Where it got stuck" : "Where it stopped";
@@ -252,7 +256,12 @@ function showEnd(test) {
   }
   showProblems(groups, test.real_site);
   $("results").hidden = false;
-  $("status").textContent = `Test finished. ${verdict}. The results are below.`;
+  $("status").textContent = `${test.recorded_on ? "Recorded test" : "Test"} finished. ${verdict}. The results are below.`;
+  $("playback").hidden = true;
+  if (test.recorded && test.site !== "link") {
+    $(`watch-${test.site}`).hidden = $("watch-note").hidden = false;
+    $("watch-none").hidden = true;
+  }
   bringIntoView($("results"));
 }
 
@@ -261,6 +270,7 @@ function showEnd(test) {
 async function watch() {
   if (watching) return;
   watching = true;
+  playback++;
   testRunning = true;
   let shown = null;
   let failures = 0;
@@ -308,6 +318,56 @@ $("start").onsubmit = async event => {
     showAlert("Open Door is not answering. Check that app.py is still running.");
   }
 };
+
+// ---- Watching a recorded test ----
+
+let playback = 0;  // changes when a replay should give way to something newer
+let paused = false;
+let skipping = false;
+
+const wait = time => new Promise(done => setTimeout(done, time));
+
+function setPaused(value) {
+  paused = value;
+  $("pause").textContent = paused ? "Play" : "Pause";
+}
+
+async function replay(example) {
+  if (watching) return showAlert("A test is already running");
+  showAlert("");
+  const mine = ++playback;
+  let test;
+  try {
+    const reply = await fetch(`/recording/${example}`);
+    test = await reply.json();
+    if (!reply.ok) return showAlert(test.message);
+  } catch {
+    return showAlert("Open Door is not answering. Check that app.py is still running.");
+  }
+  if (mine !== playback) return;
+  testRunning = true;
+  skipping = false;
+  setPaused(false);
+  reset(test);
+  const total = test.steps.length;
+  await wait(1200);
+  for (let count = 1; count <= total && mine === playback && !skipping; count++) {
+    addSteps({...test, total, steps: test.steps.slice(0, count)});
+    const until = Date.now() + 900 + 22 * test.steps[count - 1].heard.length;
+    // With Listen on, each step waits for the voice to catch up.
+    while (mine === playback && !skipping && (paused || utterance || Date.now() < until)) await wait(100);
+  }
+  if (mine !== playback) return;
+  addSteps({...test, total});
+  testRunning = false;
+  showEnd(test);
+  speakNext();
+}
+
+$("watch-broken").onclick = () => replay("broken");
+$("watch-fixed").onclick = () => replay("fixed");
+$("pause").onclick = () => setPaused(!paused);
+$("skip").onclick = () => { skipping = true; };
 
 // Reloading the page, or opening a second tab, rejoins a test in progress.
 fetch("/status").then(reply => reply.json()).then(test => { if (test.running) watch(); }).catch(() => {});

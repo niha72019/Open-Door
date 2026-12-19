@@ -3,11 +3,13 @@
 Run:  python app.py      then open http://127.0.0.1:5000
 """
 import asyncio
+import json
 import threading
+from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask, Response, abort, jsonify, render_template, request
+from flask import Flask, Response, abort, jsonify, render_template, request, send_from_directory
 
 from agent import GOAL, MAX_STEPS, AIUnavailable, run_test
 from checks import group_problems
@@ -19,6 +21,7 @@ EXAMPLES = {
     "fixed": {"title": "Our example, fixed: the same charity after repairs", "path": ROOT / "pages/fixed.html"},
 }
 TASKS = ["Find how to donate", "Find the contact page", "Find how to ask for help"]
+RECORDINGS = ROOT / "recordings"
 TIME_LIMIT = 300  # seconds, so a silent AI service cannot block later tests
 
 load_dotenv(ROOT / ".env")
@@ -48,6 +51,7 @@ def run_in_background(test, pictures, page, goal):
 
     try:
         test["report"] = describe(asyncio.run(run()))
+        test["recorded"] = save_recording(test, pictures, goal)
     except SiteError as error:
         test["error"] = str(error)
     except AIUnavailable as error:
@@ -77,9 +81,34 @@ def describe(report):
     }
 
 
+def save_recording(test, pictures, goal):
+    now = datetime.now()
+    folder = RECORDINGS / f"{now:%Y%m%d-%H%M%S}-{test['site']}"
+    kept = ("site", "title", "task", "real_site", "steps", "report")
+    details = {**{key: test[key] for key in kept}, "goal": goal, "recorded_on": f"{now.day} {now:%B %Y}"}
+    try:
+        folder.mkdir(parents=True)
+        for number, picture in pictures.items():
+            (folder / f"{number}.jpg").write_bytes(picture)
+        # Written last, so a folder with test.json is always complete.
+        (folder / "test.json").write_text(json.dumps(details, ensure_ascii=False, indent=1), encoding="utf-8")
+        return True
+    except OSError as error:
+        print("Recording not saved:", error)
+        return False
+
+
+def find_recording(site):
+    """The chosen recording of an example, or else the newest one."""
+    chosen = RECORDINGS / f"example-{site}"
+    newest = sorted(RECORDINGS.glob(f"[0-9]*-{site}"), reverse=True)
+    return next((folder for folder in [chosen, *newest] if (folder / "test.json").exists()), None)
+
+
 @app.get("/")
 def home():
-    return render_template("index.html", tasks=TASKS, max_steps=MAX_STEPS)
+    recorded = {site: find_recording(site) is not None for site in EXAMPLES}
+    return render_template("index.html", tasks=TASKS, max_steps=MAX_STEPS, recorded=recorded)
 
 
 @app.post("/test")
@@ -106,9 +135,11 @@ def start_test():
     if not one_at_a_time.acquire(blocking=False):
         return jsonify(message="A test is already running"), 409
     screenshots = {}
+    number = current["id"] + 1
     current = {
-        "id": current["id"] + 1, "running": True, "title": title, "task": task,
+        "id": number, "running": True, "site": site, "title": title, "task": task,
         "real_site": site == "link", "steps": [], "report": None, "error": None,
+        "pictures": f"/picture/{number}", "recorded": False,
     }
     threading.Thread(target=run_in_background, args=(current, screenshots, page, goal), daemon=True).start()
     return jsonify(message="Test started"), 202
@@ -124,6 +155,20 @@ def picture(test_id, step):
     if test_id != current["id"] or step not in screenshots:
         abort(404)
     return Response(screenshots[step], mimetype="image/jpeg")
+
+
+@app.get("/recording/<site>")
+def recording(site):
+    folder = find_recording(site) if site in EXAMPLES else None
+    if not folder:
+        return jsonify(message="There is no recording of this example yet."), 404
+    details = json.loads((folder / "test.json").read_text(encoding="utf-8"))
+    return jsonify({**details, "pictures": f"/recorded/{folder.name}"})
+
+
+@app.get("/recorded/<folder>/<int:step>.jpg")
+def recorded_picture(folder, step):
+    return send_from_directory(RECORDINGS, f"{folder}/{step}.jpg")
 
 
 if __name__ == "__main__":

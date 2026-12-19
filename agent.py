@@ -21,11 +21,16 @@ from checks import find_problems, print_problems
 MAX_STEPS = 40
 MAX_SECONDS = 180
 AI_REPLY_SECONDS = 45
+MOVING_KEYS = ["Tab", "Shift+Tab", "ArrowDown", "ArrowUp"]
 
 INSTRUCTIONS = """You are testing a web page the way a blind person uses it.
 You cannot see the page. You only know what your tools tell you was heard.
 Tab moves to the next item, Shift+Tab goes back, Enter activates an item.
 Use one tool at a time and listen to each result before choosing the next.
+To move around, prefer move_many: it presses Tab or Shift+Tab several times and
+tells you everything it passed. You end up on the last item you heard. To go back
+to an item you passed, count the items and use move_many with Shift+Tab.
+Use press_key for Enter, or when you need exactly one press.
 Type only when you are on a text box.
 If an item has NO NAME you cannot know what it does. Remember it as a
 problem, and press Enter on it to find out, as a real person might. You are
@@ -81,6 +86,30 @@ def make_tools(browser, report):
         return await browser.press(key)
 
     @tool(context=True)
+    async def move_many(key: str, times: int, tool_context: ToolContext) -> str:
+        """Press a moving key several times and hear every item passed.
+
+        Stops early at a text box, a message or the top of the page.
+
+        Args:
+            key: Tab, Shift+Tab, ArrowDown or ArrowUp
+            times: How many presses, from 1 to 10
+        """
+        if key not in MOVING_KEYS:
+            return f"Not allowed. Use one of: {', '.join(MOVING_KEYS)}"
+        heard = []
+        for number in range(1, max(1, min(int(times), 10)) + 1):
+            if out_of_steps(tool_context):
+                heard.append("Out of steps.")
+                break
+            heard.append(f"{number}. {await browser.press(key)}")
+            landmark = browser.log[-1]["landmark"]
+            if landmark:
+                heard.append(f"Stopped at {landmark}.")
+                break
+        return "\n".join(heard)
+
+    @tool(context=True)
     async def type_text(text: str, tool_context: ToolContext) -> str:
         """Type into the text box you are on.
 
@@ -103,7 +132,7 @@ def make_tools(browser, report):
         tool_context.invocation_state.setdefault("request_state", {})["stop_event_loop"] = True
         return "Test ended."
 
-    return [press_key, type_text, finish]
+    return [press_key, move_many, type_text, finish]
 
 
 async def summarize(model, goal, steps, ending):

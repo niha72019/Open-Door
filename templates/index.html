@@ -66,12 +66,29 @@
     </div>
   </form>
 
+  <section class="card watch" aria-labelledby="watch-title">
+    <div>
+      <h2 id="watch-title">Watch a recorded test</h2>
+      <p id="watch-note" {{ "hidden" if not (recorded.broken or recorded.fixed) }}>See a finished test played back. No AI is used.</p>
+      <p id="watch-none" {{ "hidden" if recorded.broken or recorded.fixed }}>No recordings yet. Finish a test of either example and it will appear here.</p>
+    </div>
+    <button type="button" id="watch-broken" class="secondary" {{ "hidden" if not recorded.broken }}>Watch the broken example</button>
+    <button type="button" id="watch-fixed" class="secondary" {{ "hidden" if not recorded.fixed }}>Watch the fixed example</button>
+  </section>
+
   <p id="status" class="for-screen-readers" role="status"></p>
 
   <section id="run" aria-labelledby="run-title" hidden>
     <div class="run-head">
-      <h2 id="run-title"></h2>
-      <p id="run-task"></p>
+      <div>
+        <p class="badge">Recorded test</p>
+        <h2 id="run-title"></h2>
+        <p id="run-task"></p>
+      </div>
+      <div id="playback" hidden>
+        <button type="button" id="pause" class="secondary">Pause</button>
+        <button type="button" id="skip" class="secondary">Skip to results</button>
+      </div>
     </div>
     <div class="split">
       <section class="card" aria-labelledby="see-title">
@@ -99,6 +116,7 @@
   <section id="results" aria-labelledby="verdict" hidden>
     <div id="verdict-card" class="card verdict">
       <div>
+        <p class="badge">Recorded test</p>
         <h2 id="verdict"></h2>
         <p id="story"></p>
         <p id="checked-by" class="quiet"></p>
