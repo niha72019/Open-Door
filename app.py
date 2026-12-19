@@ -1,4 +1,4 @@
-"""The Open Door results page.
+"""The Open Door website.
 
 Run:  python app.py      then open http://127.0.0.1:5000
 """
@@ -7,66 +7,123 @@ import threading
 from pathlib import Path
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, abort, jsonify, render_template, request
 
-from agent import run_test
+from agent import GOAL, MAX_STEPS, AIUnavailable, run_test
+from checks import group_problems
+from safety import SiteError, check_link
 
 ROOT = Path(__file__).parent
-PAGES = {
-    "broken": {"title": "Broken blanket page", "path": ROOT / "pages/broken.html"},
-    "fixed": {"title": "Fixed blanket page", "path": ROOT / "pages/fixed.html"},
+EXAMPLES = {
+    "broken": {"title": "Our example: a blanket charity with hidden problems", "path": ROOT / "pages/broken.html"},
+    "fixed": {"title": "Our example, fixed: the same charity after repairs", "path": ROOT / "pages/fixed.html"},
 }
+TASKS = ["Find how to donate", "Find the contact page", "Find how to ask for help"]
 TIME_LIMIT = 300  # seconds, so a silent AI service cannot block later tests
 
 load_dotenv(ROOT / ".env")
 app = Flask(__name__)
 one_at_a_time = threading.Lock()
-current = {"id": 0, "running": False, "page": None, "steps": [], "report": None, "error": None}
+current = {"id": 0, "running": False}
+screenshots = {}
 
 
-def run_in_background(test):
-    def on_step(action, heard):
-        test["steps"].append({"action": action, "heard": heard})
+def run_in_background(test, pictures, page, goal):
+    def on_step(step, picture):
+        if picture:
+            pictures[len(test["steps"]) + 1] = picture
+        test["steps"].append({**step, "picture": bool(picture)})
+
+    def on_loop_error(loop, context):
+        # Dropped website connections and leftover Gemini ones are harmless.
+        error = context.get("exception")
+        if not isinstance(error, ConnectionError) and str(error) != "Event loop is closed":
+            loop.default_exception_handler(context)
 
     async def run():
-        path = PAGES[test["page"]]["path"]
-        return await asyncio.wait_for(run_test(path, on_step=on_step), TIME_LIMIT)
+        asyncio.get_running_loop().set_exception_handler(on_loop_error)
+        return await asyncio.wait_for(
+            run_test(page, goal=goal, real_site=test["real_site"], on_step=on_step), TIME_LIMIT
+        )
 
     try:
-        report = asyncio.run(run())
-        test["report"] = {key: report[key] for key in ("succeeded", "explanation", "problems")}
+        test["report"] = describe(asyncio.run(run()))
+    except SiteError as error:
+        test["error"] = str(error)
+    except AIUnavailable as error:
+        print("AI service failed:", type(error.__cause__).__name__, "-", error.__cause__)
+        test["error"] = str(error)
     except asyncio.TimeoutError:
         test["error"] = "The test took too long and was stopped. Please try again."
     except Exception as error:
         # Details stay in the terminal because they may contain account information.
         print("Test failed:", type(error).__name__, "-", error)
-        test["error"] = "The test could not finish. The terminal window shows the reason."
+        test["error"] = "The test could not finish. Please try again in a minute."
     finally:
         test["running"] = False
         one_at_a_time.release()
 
 
+def describe(report):
+    alerts = [number for number, step in enumerate(report["steps"], 1) if step["alert"]]
+    key_step = alerts[-1] if alerts and not report["done"] else len(report["steps"])
+    return {
+        "done": bool(report["done"]),
+        "ended": report["ended"],
+        "story": report["explanation"],
+        "key_step": key_step,
+        "key_step_is_alert": key_step in alerts,
+        "groups": None if report["problems"] is None else group_problems(report["problems"]),
+    }
+
+
 @app.get("/")
 def home():
-    return render_template("index.html", pages=PAGES)
+    return render_template("index.html", tasks=TASKS, max_steps=MAX_STEPS)
 
 
 @app.post("/test")
 def start_test():
-    global current
-    page = (request.get_json(silent=True) or {}).get("page")
-    if page not in PAGES:
-        return jsonify(message="Please choose a page to test."), 400
+    global current, screenshots
+    choice = request.get_json(silent=True) or {}
+    site = choice.get("site")
+    if site in EXAMPLES:
+        page, title, task, goal = EXAMPLES[site]["path"], EXAMPLES[site]["title"], "Request 2 blankets", GOAL
+    elif site == "link":
+        task = goal = " ".join(str(choice.get("task") or "").split())[:200]
+        link = str(choice.get("link") or "").strip()
+        if not link:
+            return jsonify(message="Paste a website link, or choose one of our examples.", field="link"), 400
+        if not task:
+            return jsonify(message="Choose a task, or type your own.", field="own-task"), 400
+        try:
+            page = title = check_link(link)
+        except SiteError as error:
+            return jsonify(message=str(error), field="link"), 400
+    else:
+        return jsonify(message="Choose a website to test."), 400
+
     if not one_at_a_time.acquire(blocking=False):
         return jsonify(message="A test is already running"), 409
-    current = {"id": current["id"] + 1, "running": True, "page": page, "steps": [], "report": None, "error": None}
-    threading.Thread(target=run_in_background, args=(current,), daemon=True).start()
+    screenshots = {}
+    current = {
+        "id": current["id"] + 1, "running": True, "title": title, "task": task,
+        "real_site": site == "link", "steps": [], "report": None, "error": None,
+    }
+    threading.Thread(target=run_in_background, args=(current, screenshots, page, goal), daemon=True).start()
     return jsonify(message="Test started"), 202
 
 
 @app.get("/status")
 def status():
     return jsonify(current)
+
+
+@app.get("/picture/<int:test_id>/<int:step>.jpg")
+def picture(test_id, step):
+    if test_id != current["id"] or step not in screenshots:
+        abort(404)
+    return Response(screenshots[step], mimetype="image/jpeg")
 
 
 if __name__ == "__main__":

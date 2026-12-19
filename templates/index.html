@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Open Door</title>
+<title>Open Door: can a blind person use your website?</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
@@ -11,59 +11,127 @@
 <header>
   <div class="wrap">
     <p class="brand">Open Door</p>
-    <h1>Can someone who can’t see this page still ask for a blanket?</h1>
-    <p class="lead">An AI tries a charity’s web page using only a keyboard and the words a blind visitor would hear.</p>
+    <h1>Can a blind person use your website? Let an AI find out.</h1>
+    <p class="lead">Like a crash-test dummy for websites: an AI uses the page the way a blind person does, using only the keyboard and what a screen reader says, and shows where they’d get stuck.</p>
   </div>
 </header>
 
 <main class="wrap">
-  <form id="start" class="card">
-    <fieldset>
-      <legend>Which page should it try?</legend>
-      <div class="options">
-        {% for id, page in pages.items() %}
-        <div class="option">
-          <input type="radio" name="page" id="page-{{ id }}" value="{{ id }}" {{ "checked" if loop.first }}>
-          <label for="page-{{ id }}">{{ page.title }}</label>
-        </div>
-        {% endfor %}
-      </div>
-    </fieldset>
-    <button type="submit" class="primary">Test</button>
-    <p id="alert" role="alert"></p>
+  <form id="start" class="card" novalidate>
+    <div class="choices">
+      <section aria-labelledby="site-title">
+        <h2 id="site-title"><span class="number">Step 1</span> Choose a website</h2>
+        <button type="button" id="try-broken" class="example" aria-pressed="false">
+          <strong>Try our example</strong>
+          <span>A blanket charity’s page with hidden problems</span>
+        </button>
+        <button type="button" id="try-fixed" class="example" aria-pressed="false">
+          <strong>Try the fixed example</strong>
+          <span>The same page after the problems are repaired</span>
+        </button>
+        <label for="link" class="field-label">Or paste a link to any public website</label>
+        <input type="url" id="link" placeholder="https://" autocomplete="off" aria-describedby="alert">
+      </section>
+
+      <section aria-labelledby="task-title">
+        <h2 id="task-title"><span class="number">Step 2</span> Choose a task</h2>
+        <fieldset id="example-tasks" hidden>
+          <legend>What should the AI try to do?</legend>
+          <div class="option">
+            <input type="radio" name="example-task" id="task-blankets" checked>
+            <label for="task-blankets">Request 2 blankets</label>
+          </div>
+          <p class="quiet">For Asha, delivered to the Sector 12 bus stop.</p>
+        </fieldset>
+        <fieldset id="site-tasks">
+          <legend>What should the AI try to do?</legend>
+          {% for task in tasks %}
+          <div class="option">
+            <input type="radio" name="task" id="task-{{ loop.index }}" value="{{ task }}" {{ "checked" if loop.first }}>
+            <label for="task-{{ loop.index }}">{{ task }}</label>
+          </div>
+          {% endfor %}
+          <div class="option">
+            <input type="radio" name="task" id="task-own" value="">
+            <label for="task-own">Something else</label>
+          </div>
+          <label for="own-task" class="field-label">Type your own task</label>
+          <input type="text" id="own-task" maxlength="200" autocomplete="off" aria-describedby="alert">
+        </fieldset>
+      </section>
+    </div>
+    <div class="go">
+      <button type="submit" class="primary">Start the test</button>
+      <p id="alert" role="alert"></p>
+    </div>
   </form>
 
-  <p id="status" role="status"></p>
+  <p id="status" class="for-screen-readers" role="status"></p>
 
-  <div id="live" class="columns" hidden>
-    <section class="card" aria-labelledby="steps-title">
-      <div class="card-head">
-        <h2 id="steps-title">What the AI heard</h2>
-        <button type="button" id="listen" class="secondary">Listen</button>
+  <section id="run" aria-labelledby="run-title" hidden>
+    <div class="run-head">
+      <h2 id="run-title"></h2>
+      <p id="run-task"></p>
+    </div>
+    <div class="split">
+      <section class="card" aria-labelledby="see-title">
+        <h3 id="see-title">What you see</h3>
+        <div class="screen">
+          <img id="screen" alt="" hidden>
+          <div id="outline" class="outline" hidden></div>
+          <p id="screen-wait"></p>
+        </div>
+        <p class="quiet">The pink outline shows where the keyboard is.</p>
+      </section>
+      <section class="card hears" aria-labelledby="hear-title">
+        <div class="card-head">
+          <h3 id="hear-title">What a blind visitor hears</h3>
+          <button type="button" id="listen" class="secondary">Listen</button>
+        </div>
+        <div id="log" class="log" role="log" tabindex="0" aria-labelledby="hear-title">
+          <ol id="steps"></ol>
+        </div>
+        <p id="counter" class="quiet" data-max="{{ max_steps }}"></p>
+      </section>
+    </div>
+  </section>
+
+  <section id="results" aria-labelledby="verdict" hidden>
+    <div id="verdict-card" class="card verdict">
+      <div>
+        <h2 id="verdict"></h2>
+        <p id="story"></p>
+        <p id="checked-by" class="quiet"></p>
       </div>
-      <div id="log" class="log" role="log" tabindex="0" aria-labelledby="steps-title">
-        <ol id="steps"></ol>
-      </div>
-      <p id="counter" class="quiet"></p>
-    </section>
-
-    <section id="result" class="card result" aria-labelledby="result-title">
-      <h2 id="result-title">Testing…</h2>
-      <h3 id="story-title" hidden>The AI’s story</h3>
-      <p id="story">The AI is finding its way around the page. This usually takes a minute or two.</p>
-    </section>
-  </div>
-
-  <section id="problems" aria-labelledby="problems-title" hidden>
-    <h2 id="problems-title"></h2>
-    <p id="problems-note" class="quiet"></p>
-    <ol id="problem-list"></ol>
+      <figure id="key-figure">
+        <div class="screen">
+          <img id="key-screen" alt="">
+          <div id="key-outline" class="outline" hidden></div>
+        </div>
+        <figcaption id="key-caption"></figcaption>
+      </figure>
+    </div>
+    <div id="problems">
+      <h2 id="problems-title"></h2>
+      <p id="problems-note" class="quiet"></p>
+      <ul id="problem-list"></ul>
+    </div>
   </section>
 </main>
 
-<footer class="wrap quiet">
-  Built with Strands Agents, Google Gemini, Playwright and Flask. The blanket charity is made up.
-</footer>
+<section class="how" aria-labelledby="how-title">
+  <div class="wrap">
+    <h2 id="how-title">How it works</h2>
+    <ol>
+      <li><h3>The AI can’t see the page</h3><p>It can only type and press keys such as Tab and Enter. After each one, it is told what a screen reader would say.</p></li>
+      <li><h3>It tries to finish the task</h3><p>You watch the page on one side and follow what a blind visitor hears on the other.</p></li>
+      <li><h3>Code finds what to fix</h3><p>A separate check, with no AI guessing, lists the problems and shows how to repair them.</p></li>
+    </ol>
+    <p>On real websites, Open Door never sends a form. It’s a quick first check, and testing with blind people is still the best way to be sure.</p>
+  </div>
+</section>
+
+<footer class="wrap quiet">Built with Strands Agents (an AWS open-source project), Google Gemini, Playwright and Flask.</footer>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>
