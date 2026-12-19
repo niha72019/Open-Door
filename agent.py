@@ -21,6 +21,7 @@ from checks import find_problems, print_problems
 MAX_STEPS = 40
 MAX_SECONDS = 180
 AI_REPLY_SECONDS = 45
+SECONDS_BETWEEN_REQUESTS = 4.2  # the free plan can allow as few as 15 a minute
 MOVING_KEYS = ["Tab", "Shift+Tab", "ArrowDown", "ArrowUp"]
 
 INSTRUCTIONS = """You are testing a web page the way a blind person uses it.
@@ -31,6 +32,7 @@ To move around, prefer move_many: it presses Tab or Shift+Tab several times and
 tells you everything it passed. You end up on the last item you heard. To go back
 to an item you passed, count the items and use move_many with Shift+Tab.
 Use press_key for Enter, or when you need exactly one press.
+After one full trip round the page, stop touring and start trying the items.
 Type only when you are on a text box.
 If an item has NO NAME you cannot know what it does. Remember it as a
 problem, and press Enter on it to find out, as a real person might. You are
@@ -147,12 +149,29 @@ async def summarize(model, goal, steps, ending):
         return f"The AI stopped after {len(steps)} steps. {ending[0].upper()}{ending[1:]}."
 
 
+class PacedGemini(GeminiModel):
+    next_start = 0.0
+
+    async def stream(self, *args, **kwargs):
+        pause = PacedGemini.next_start - time.monotonic()
+        PacedGemini.next_start = max(time.monotonic(), PacedGemini.next_start) + SECONDS_BETWEEN_REQUESTS
+        await asyncio.sleep(max(0, pause))
+        async for event in super().stream(*args, **kwargs):
+            yield event
+
+
+def hit_usage_limit(error):
+    while error and not isinstance(error, ModelThrottledException):
+        error = error.__cause__ or error.__context__
+    return error is not None
+
+
 def choose_model():
     gemini_key = os.getenv("GEMINI_API_KEY")
     if gemini_key:
-        return GeminiModel(
+        return PacedGemini(
             client_args={"api_key": gemini_key, "http_options": {"timeout": AI_REPLY_SECONDS * 1000}},
-            model_id="gemini-3.5-flash-lite",
+            model_id=os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite",
             params={"temperature": 0},
         )
     return BedrockModel(
@@ -188,10 +207,10 @@ async def run_test(page, goal=GOAL, real_site=False, show=False, model=None, on_
                 await asyncio.wait_for(agent.invoke_async(start), max(1, deadline - time.monotonic()))
             except asyncio.TimeoutError:
                 report["ended"] = "time"
-            except ModelThrottledException as error:
-                raise AIUnavailable("The AI service has reached its usage limit, so the test stopped early. "
-                                    "This says nothing about the website. Please try again later.") from error
             except Exception as error:
+                if hit_usage_limit(error):
+                    raise AIUnavailable("The AI service has reached its usage limit, so the test stopped early. "
+                                        "This says nothing about the website. Please try again later.") from error
                 raise AIUnavailable("The AI service stopped answering, so the test stopped early. "
                                     "This says nothing about the website. Please try again in a minute.") from error
             # Only the example pages can prove that the task was done.
