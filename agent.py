@@ -14,6 +14,7 @@ from strands.models.gemini import GeminiModel
 from strands.tools.executors import SequentialToolExecutor
 
 from blindfold import BlindfoldedBrowser
+from checks import find_problems, print_problems
 
 MAX_STEPS = 40
 
@@ -23,12 +24,12 @@ Tab moves to the next item, Shift+Tab goes back, Enter activates an item.
 Use one tool at a time and listen to each result before choosing the next.
 Type only when you are on a text box.
 If an item has NO NAME you cannot know what it does. Remember it as a
-problem, but before you decide you are stuck, try each one with Enter, as a
-real person might.
+problem, and press Enter on it to find out, as a real person might. You are
+not stuck, and must not call finish, until you have tried every one.
 If a message says something is missing, search for it with Tab. If you go all
 the way round the page without finding it, you are stuck.
-When the goal is done, or you are stuck, call finish. Report only problems
-you actually met. Never invent one."""
+When the goal is done, or you are stuck, call finish. In your
+explanation, mention only problems you actually met. Never invent one."""
 
 GOAL = "Request 2 blankets. Name: Asha. Deliver to: Sector 12 bus stop."
 
@@ -37,7 +38,7 @@ def make_tools(browser, report):
     def out_of_steps(context):
         if len(browser.log) < MAX_STEPS:
             return False
-        report.update(outcome="stuck", explanation=f"Gave up after {MAX_STEPS} steps.", problems=[])
+        report.update(outcome="stuck", explanation=f"Gave up after {MAX_STEPS} steps.")
         context.invocation_state.setdefault("request_state", {})["stop_event_loop"] = True
         return True
 
@@ -68,15 +69,14 @@ def make_tools(browser, report):
         return heard
 
     @tool(context=True)
-    def finish(outcome: str, explanation: str, problems: list[str], tool_context: ToolContext) -> str:
+    def finish(outcome: str, explanation: str, tool_context: ToolContext) -> str:
         """End the test and report what happened.
 
         Args:
             outcome: "done" or "stuck"
             explanation: One or two plain sentences for a volunteer who is not technical
-            problems: Each problem you met, one short sentence each
         """
-        report.update(outcome=outcome, explanation=explanation, problems=problems)
+        report.update(outcome=outcome, explanation=explanation)
         tool_context.invocation_state.setdefault("request_state", {})["stop_event_loop"] = True
         return "Test ended."
 
@@ -85,7 +85,8 @@ def make_tools(browser, report):
 
 async def run_test(page_path, show=False, model=None):
     """Test one page. Returns everything the results screen will need."""
-    report = {"outcome": "stuck", "explanation": "The AI stopped without a report.", "problems": []}
+    report = {"outcome": "stuck", "explanation": "The AI stopped without a report."}
+    report["problems"] = await find_problems(page_path)  # found by code, not by the AI
     if model is None:
         gemini_key = os.getenv("GEMINI_API_KEY")
         if gemini_key:
@@ -115,13 +116,14 @@ async def run_test(page_path, show=False, model=None):
 
 
 async def main():
+    sys.stdout.reconfigure(encoding="utf-8")  # so emoji in the HTML can be printed
     load_dotenv()
     print(f"Goal: {GOAL}\n")
     report = await run_test("pages/broken.html", show="--show" in sys.argv)
     print("\nRESULT:", "REQUEST SENT" if report["succeeded"] else "COULD NOT REQUEST A BLANKET")
     print(report["explanation"])
-    for problem in report["problems"]:
-        print(" -", problem)
+    print(f"\nPROBLEMS FOUND BY CODE: {len(report['problems'])}")
+    print_problems(report["problems"])
 
 
 if __name__ == "__main__":
