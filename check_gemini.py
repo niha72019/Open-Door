@@ -16,7 +16,7 @@ if not key:
 
 print(f"Asking {model}...")
 try:
-    # Kept in a variable so it isn't closed early. Gives up after 60 seconds (60,000 ms).
+    # An unnamed client can be closed before the reply arrives. Timeout is in ms.
     client = genai.Client(api_key=key, http_options={"timeout": 60_000})
     reply = client.models.generate_content(model=model, contents="Say hello in five words.")
     print("IT WORKS:", reply.text)

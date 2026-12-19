@@ -3,9 +3,8 @@
 Run:  python checks.py                (checks pages/broken.html)
       python checks.py some/page.html
 
-It also checks parts of the page that start hidden, such as a form that only
-opens after a click. It does not look inside iframes or shadow DOM, and it
-skips a clickable area that has buttons, links or boxes inside it.
+Includes hidden parts of the page. Not covered: iframes, shadow DOM, and
+clickable areas that contain other controls.
 """
 import asyncio
 import sys
@@ -15,8 +14,8 @@ from playwright.async_api import async_playwright
 
 CLICK_EVENTS = {"click", "mousedown", "mouseup", "pointerdown", "pointerup"}
 
-# Runs inside the page. Remembers every element and its original HTML, then
-# reveals hidden parts so Chrome can work out what each item would be called.
+# Hidden parts are revealed because Chrome gives hidden elements no name.
+# The original HTML is saved first so the reports do not show that change.
 PREPARE = r"""() => {
   const BUTTONS = 'button, a[href], [role=button], [role=link], input[type=button], ' +
     'input[type=submit], input[type=reset], input[type=image]';
@@ -28,7 +27,6 @@ PREPARE = r"""() => {
     return text && text[0].toUpperCase() + text.slice(1);
   };
 
-  // The visible words just before an item, such as "Your name" before a box.
   const wordsBefore = (el, lookAtNeighbours) => {
     for (let node = el.previousSibling; node; node = node.previousSibling)
       if (node.nodeType === Node.TEXT_NODE && clean(node.data)) return clean(node.data).slice(0, 80);
@@ -61,7 +59,6 @@ PREPARE = r"""() => {
   return facts;
 }"""
 
-# Both of these start again from the original HTML, not the revealed version.
 ADD_NAME = """([i, name]) => {
   const holder = document.createElement('template');
   holder.innerHTML = window.__checks.originals[i];
@@ -78,14 +75,13 @@ MAKE_REACHABLE = """([i, name]) => {
   const source = holder.content.firstElementChild || old;
   let fixed = source;
   if (['DIV', 'SPAN', 'P', 'A'].includes(source.tagName)) {
-    // A real button works with Tab, Enter and Space without extra code.
     fixed = document.createElement('button');
     fixed.setAttribute('type', 'button');
     for (const {name, value} of source.attributes)
       if (!['role', 'tabindex', 'type'].includes(name)) fixed.setAttribute(name, value);
     fixed.innerHTML = source.innerHTML;
   } else {
-    // Changing the tag of a list item, table cell or picture could break the page.
+    // Changing the tag of an li, td or img could break the page.
     fixed.setAttribute('role', 'button');
     fixed.setAttribute('tabindex', '0');
     fixed.setAttribute('onkeydown',
@@ -97,12 +93,14 @@ MAKE_REACHABLE = """([i, name]) => {
 
 
 async def find_problems(page_path):
-    """Return a list of problems, each with "problem", "html" and "fixed_html"."""
+    """Check a file or web address. Returns dicts with problem, html and fixed_html."""
+    is_web = str(page_path).startswith(("http://", "https://"))
+    address = page_path if is_web else Path(page_path).resolve().as_uri()
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch()
         try:
             page = await browser.new_page()
-            await page.goto(Path(page_path).resolve().as_uri())
+            await page.goto(address)
             chrome = await page.context.new_cdp_session(page)
             problems = []
             for i, item in enumerate(await page.evaluate(PREPARE)):
@@ -116,7 +114,7 @@ async def find_problems(page_path):
 
 
 async def _check(page, chrome, i, item):
-    """Check one element. Returns (sentence, fixed HTML), or None if it is fine."""
+    """Returns (sentence, fixed HTML), or None if the element is fine."""
     handle = await chrome.send("Runtime.evaluate", {"expression": f"window.__checks.elements[{i}]"})
     target = {"objectId": handle["result"]["objectId"]}
 
@@ -159,7 +157,7 @@ def print_problems(problems):
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8")  # so emoji in the HTML can be printed
+    sys.stdout.reconfigure(encoding="utf-8")  # the HTML contains emoji
     found = asyncio.run(find_problems(sys.argv[1] if len(sys.argv) > 1 else "pages/broken.html"))
     print(f"{len(found)} problems found")
     print_problems(found)

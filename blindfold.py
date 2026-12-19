@@ -15,10 +15,11 @@ SPOKEN = {"textbox": "text box", "RootWebArea": "top of page", "generic": "item"
 
 
 class BlindfoldedBrowser:
-    def __init__(self, page_path, show=False):
+    def __init__(self, page_path, show=False, on_step=None):
         self.url = Path(page_path).resolve().as_uri()
-        self.show = show          # True opens a real window so you can watch
-        self.log = []             # every step: what was pressed, what was heard
+        self.show = show
+        self.on_step = on_step
+        self.log = []
         self._last_messages = ""
 
     async def __aenter__(self):
@@ -53,6 +54,8 @@ class BlindfoldedBrowser:
         await self.page.wait_for_timeout(50)
         heard = await self._listen()
         self.log.append({"action": action, "heard": heard})
+        if self.on_step:
+            self.on_step(action, heard)
         return heard
 
     async def _listen(self):

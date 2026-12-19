@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Warm Streets blanket drive</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #eef4fb; color: #14213d; }
+  header { background: #14213d; padding: 16px 24px; }
+  header a { color: white; margin-right: 20px; }
+  main { max-width: 560px; margin: 32px auto; background: white; padding: 28px; border-radius: 12px; }
+  .icons button { font-size: 28px; padding: 12px 18px; margin-right: 8px; cursor: pointer; }
+  .field { margin: 14px 0; }
+  input { width: 100%; padding: 10px; font-size: 16px; box-sizing: border-box; }
+  .choice { display: inline-block; padding: 10px 18px; margin-right: 8px; border: 2px solid #14213d; border-radius: 8px; cursor: pointer; background: white; color: inherit; font: inherit; }
+  .choice.picked { background: #14213d; color: white; }
+  .send { font-size: 16px; padding: 12px 20px; cursor: pointer; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<!-- Made-up charity, built as a test page. This is broken.html with its accessibility problems fixed. -->
+<header>
+  <a href="#home">Home</a>
+  <a href="#about">About us</a>
+</header>
+<main>
+  <h1>Free blankets this winter</h1>
+  <p>Tap the blanket to request one. We deliver the same evening.</p>
+
+  <div class="icons">
+    <button id="share" aria-label="Share"><span aria-hidden="true">📤</span></button>
+    <button id="call" aria-label="Call us"><span aria-hidden="true">📞</span></button>
+    <button id="request" aria-label="Request a blanket"><span aria-hidden="true">🛏️</span></button>
+  </div>
+
+  <form id="form" hidden>
+    <div class="field"><label for="name">Your name</label> <input id="name"></div>
+    <div class="field"><label for="place">Where should we deliver?</label> <input id="place"></div>
+
+    <div class="field" role="group" aria-labelledby="count-label"><span id="count-label">How many blankets?</span><br><br>
+      <button type="button" class="choice" data-count="1" aria-pressed="false">1</button>
+      <button type="button" class="choice" data-count="2" aria-pressed="false">2</button>
+      <button type="button" class="choice" data-count="3" aria-pressed="false">3</button>
+    </div>
+
+    <button class="send" type="submit">Send request</button>
+  </form>
+
+  <p id="error" role="alert"></p>
+  <p id="success" role="status"></p>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  let count = null;
+
+  $("share").onclick = () => { $("success").textContent = "Link copied."; };
+  $("call").onclick = () => { $("success").textContent = "Calling is switched off on this test page."; };
+  $("request").onclick = () => { $("form").hidden = false; $("success").textContent = "Request form opened."; };
+
+  document.querySelectorAll(".choice").forEach(choice => {
+    choice.onclick = () => {
+      document.querySelectorAll(".choice").forEach(c => {
+        c.classList.remove("picked");
+        c.setAttribute("aria-pressed", "false");
+      });
+      choice.classList.add("picked");
+      choice.setAttribute("aria-pressed", "true");
+      count = choice.dataset.count;
+    };
+  });
+
+  $("form").onsubmit = event => {
+    event.preventDefault();
+    $("success").textContent = "";
+    $("error").textContent = "";
+    if (!$("name").value || !$("place").value) $("error").textContent = "Please fill in every box.";
+    else if (!count) $("error").textContent = "Please choose how many blankets.";
+    else $("success").textContent = "Request received. Your blankets are on the way.";
+  };
+</script>
+</body>
+</html>
