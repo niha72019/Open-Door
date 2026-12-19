@@ -22,8 +22,9 @@ You cannot see the page. You only know what your tools tell you was heard.
 Tab moves to the next item, Shift+Tab goes back, Enter activates an item.
 Use one tool at a time and listen to each result before choosing the next.
 Type only when you are on a text box.
-If an item has NO NAME you cannot know what it does. You may try it, as a
-real person might, but remember it as a problem.
+If an item has NO NAME you cannot know what it does. Remember it as a
+problem, but before you decide you are stuck, try each one with Enter, as a
+real person might.
 If a message says something is missing, search for it with Tab. If you go all
 the way round the page without finding it, you are stuck.
 When the goal is done, or you are stuck, call finish. Report only problems
