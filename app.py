@@ -12,6 +12,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from flask import Flask, Response, abort, jsonify, render_template, request, send_from_directory
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from agent import GOAL, MAX_STEPS, AIUnavailable, run_test
 from checks import group_problems
@@ -31,6 +32,8 @@ USAGE_FILE = ROOT / "usage.json"  # keeps the daily count when the app restarts
 
 load_dotenv(ROOT / ".env")
 app = Flask(__name__)
+# Use the visitor's address reported by nginx, trusting that one proxy only.
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=0)
 one_at_a_time = threading.Lock()
 current = {"id": 0, "running": False}
 screenshots = {}
@@ -48,13 +51,6 @@ def read_usage():
 
 
 usage = read_usage()
-
-
-def visitor():
-    # Believe the forwarded address only when it comes from a web server on this machine.
-    if request.remote_addr in ("127.0.0.1", "::1"):
-        return request.headers.get("X-Forwarded-For", "").split(",")[-1].strip() or request.remote_addr
-    return request.remote_addr
 
 
 def why_not_now(person):
@@ -202,7 +198,7 @@ def start_test():
 
     if not one_at_a_time.acquire(blocking=False):
         return jsonify(message="A test is already running"), 409
-    person = visitor()
+    person = request.remote_addr
     refusal = why_not_now(person)
     if refusal:
         one_at_a_time.release()
