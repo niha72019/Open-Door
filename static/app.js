@@ -145,7 +145,12 @@ function reset(test) {
   $("screen-wait").textContent = "Opening the website…";
   $("results").hidden = true;
   $("run").hidden = false;
-  $("status").textContent = `${recorded ? "Recorded test" : "Test"} started. ${$("run-title").textContent}`;
+  const mine = !recorded && test.running && Boolean(stopKey(test));
+  $("stop").hidden = !mine;
+  $("stop").textContent = "Stop test";
+  $("stop").removeAttribute("aria-disabled");
+  $("status").textContent = `${recorded ? "Recorded test" : "Test"} started. ${$("run-title").textContent}` +
+    (mine ? ". To end it early, use the Stop test button." : "");
   bringIntoView($("run"));
 }
 
@@ -225,7 +230,21 @@ function showProblems(groups, realSite) {
   }
 }
 
+function showStopped(test) {
+  const count = `${steps.length} step${steps.length === 1 ? "" : "s"}`;
+  $("run-title").textContent = "Test stopped";
+  $("run-task").textContent = `${test.title}. Task: ${test.task}`;
+  $("screen-wait").textContent = "The test was stopped before the first step.";
+  $("counter").textContent = `Stopped after ${count}`;
+  $("status").textContent = `Test stopped after ${count}.`;
+  bringIntoView($("run"));
+}
+
 function showEnd(test) {
+  // Hiding the button would drop the keyboard back to the top of the page.
+  if (document.activeElement === $("stop")) $("run-title").focus({preventScroll: true});
+  $("stop").hidden = true;
+  if (test.stopped) return showStopped(test);
   if (test.error) {
     $("screen-wait").textContent = "The test stopped.";
     $("run").hidden = !steps.length;
@@ -266,6 +285,35 @@ function showEnd(test) {
 }
 
 // ---- Running a test ----
+
+// Kept for this tab, so the Stop button survives a reload.
+function stopKey(test) {
+  const saved = JSON.parse(sessionStorage.getItem("stop") || "{}");
+  return saved.id === test.id ? saved.key : null;
+}
+
+$("stop").onclick = async () => {
+  if ($("stop").getAttribute("aria-disabled")) return;
+  // aria-disabled, unlike disabled, keeps the keyboard on the button.
+  $("stop").setAttribute("aria-disabled", "true");
+  $("stop").textContent = "Stopping…";
+  $("status").textContent = "Stopping after the current step.";
+  const {key} = JSON.parse(sessionStorage.getItem("stop"));
+  let problem = "Open Door is not answering, so the test was not stopped.";
+  try {
+    const reply = await fetch("/stop", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({stop_key: key}),
+    });
+    if (reply.ok) return;
+    problem = (await reply.json()).message;
+  } catch {}
+  $("stop").removeAttribute("aria-disabled");
+  $("stop").textContent = "Stop test";
+  $("status").textContent = "";
+  showAlert(problem);
+};
 
 async function watch() {
   if (watching) return;
@@ -311,8 +359,11 @@ $("start").onsubmit = async event => {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({site, link: $("link").value, task}),
     });
-    if (reply.ok) return watch();
-    const {message, field} = await reply.json();
+    const {message, field, id, stop_key} = await reply.json();
+    if (reply.ok) {
+      sessionStorage.setItem("stop", JSON.stringify({id, key: stop_key}));
+      return watch();
+    }
     showAlert(message, field);
   } catch {
     showAlert("Open Door is not answering. Check that app.py is still running.");

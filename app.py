@@ -4,8 +4,10 @@ Run:  python app.py      then open http://127.0.0.1:5000
 """
 import asyncio
 import json
+import secrets
 import threading
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -23,15 +25,66 @@ EXAMPLES = {
 TASKS = ["Find how to donate", "Find the contact page", "Find how to ask for help"]
 RECORDINGS = ROOT / "recordings"
 TIME_LIMIT = 300  # seconds, so a silent AI service cannot block later tests
+TESTS_PER_DAY = 15
+WAIT_SECONDS = 120  # for each visitor, counted from the end of their last test
+USAGE_FILE = ROOT / "usage.json"  # keeps the daily count when the app restarts
 
 load_dotenv(ROOT / ".env")
 app = Flask(__name__)
 one_at_a_time = threading.Lock()
 current = {"id": 0, "running": False}
 screenshots = {}
+control = {}  # what is needed to stop the current test
+stop_guard = threading.Lock()
+last_tests = {}  # visitor -> when their last test ended
 
 
-def run_in_background(test, pictures, page, goal):
+def read_usage():
+    try:
+        usage = json.loads(USAGE_FILE.read_text(encoding="utf-8"))
+        return {"day": str(usage["day"]), "tests": int(usage["tests"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"day": "", "tests": 0}
+
+
+usage = read_usage()
+
+
+def visitor():
+    # Believe the forwarded address only when it comes from a web server on this machine.
+    if request.remote_addr in ("127.0.0.1", "::1"):
+        return request.headers.get("X-Forwarded-For", "").split(",")[-1].strip() or request.remote_addr
+    return request.remote_addr
+
+
+def why_not_now(person):
+    """The reason this visitor cannot start a live test now, or None."""
+    today = f"{datetime.now(timezone.utc):%Y-%m-%d}"
+    if usage["day"] != today:
+        usage.update(day=today, tests=0)
+    can_watch = any(find_recording(site) for site in EXAMPLES)
+    if usage["tests"] >= TESTS_PER_DAY:
+        return (f"All {TESTS_PER_DAY} live tests for today have been used. Please come back tomorrow"
+                + (", or try “Watch a recorded test” below." if can_watch else "."))
+    now = time.monotonic()
+    for old in [name for name, ended in last_tests.items() if now - ended >= WAIT_SECONDS]:
+        del last_tests[old]
+    if person in last_tests:
+        left = max(1, round(last_tests[person] + WAIT_SECONDS - now))
+        return (f"Please wait {left} more second{'' if left == 1 else 's'} before your next live test."
+                + (" You can watch a recorded test while you wait." if can_watch else ""))
+    return None
+
+
+def count_test():
+    usage["tests"] += 1
+    try:
+        USAGE_FILE.write_text(json.dumps(usage), encoding="utf-8")
+    except OSError as error:
+        print("Daily count not saved:", error)
+
+
+def run_in_background(test, pictures, page, goal, control, person):
     def on_step(step, picture):
         if picture:
             pictures[len(test["steps"]) + 1] = picture
@@ -44,14 +97,28 @@ def run_in_background(test, pictures, page, goal):
             loop.default_exception_handler(context)
 
     async def run():
-        asyncio.get_running_loop().set_exception_handler(on_loop_error)
-        return await asyncio.wait_for(
-            run_test(page, goal=goal, real_site=test["real_site"], on_step=on_step), TIME_LIMIT
-        )
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(on_loop_error)
+        with stop_guard:
+            if test["stopping"]:
+                raise asyncio.CancelledError
+            control.update(loop=loop, task=asyncio.current_task())
+        try:
+            return await asyncio.wait_for(
+                run_test(page, goal=goal, real_site=test["real_site"], on_step=on_step), TIME_LIMIT
+            )
+        finally:
+            with stop_guard:
+                control.pop("task")
 
     try:
-        test["report"] = describe(asyncio.run(run()))
+        report = asyncio.run(run())
+        if test["stopping"]:
+            raise asyncio.CancelledError
+        test["report"] = describe(report)
         test["recorded"] = save_recording(test, pictures, goal)
+    except asyncio.CancelledError:
+        test["stopped"] = True
     except SiteError as error:
         test["error"] = str(error)
     except AIUnavailable as error:
@@ -64,6 +131,7 @@ def run_in_background(test, pictures, page, goal):
         print("Test failed:", type(error).__name__, "-", error)
         test["error"] = "The test could not finish. Please try again in a minute."
     finally:
+        last_tests[person] = time.monotonic()
         test["running"] = False
         one_at_a_time.release()
 
@@ -113,7 +181,7 @@ def home():
 
 @app.post("/test")
 def start_test():
-    global current, screenshots
+    global current, screenshots, control
     choice = request.get_json(silent=True) or {}
     site = choice.get("site")
     if site in EXAMPLES:
@@ -134,15 +202,39 @@ def start_test():
 
     if not one_at_a_time.acquire(blocking=False):
         return jsonify(message="A test is already running"), 409
+    person = visitor()
+    refusal = why_not_now(person)
+    if refusal:
+        one_at_a_time.release()
+        return jsonify(message=refusal), 429
+    count_test()
     screenshots = {}
+    control = {"key": secrets.token_urlsafe()}
     number = current["id"] + 1
     current = {
         "id": number, "running": True, "site": site, "title": title, "task": task,
         "real_site": site == "link", "steps": [], "report": None, "error": None,
         "pictures": f"/picture/{number}", "recorded": False,
+        "stopping": False, "stopped": False,
     }
-    threading.Thread(target=run_in_background, args=(current, screenshots, page, goal), daemon=True).start()
-    return jsonify(message="Test started"), 202
+    details = (current, screenshots, page, goal, control, person)
+    threading.Thread(target=run_in_background, args=details, daemon=True).start()
+    return jsonify(message="Test started", id=number, stop_key=control["key"]), 202
+
+
+@app.post("/stop")
+def stop_test():
+    key = (request.get_json(silent=True) or {}).get("stop_key")
+    with stop_guard:
+        # The app is public, so one visitor must not be able to stop another's test.
+        if not key or key != control.get("key"):
+            return jsonify(message="Only the person who started this test can stop it."), 403
+        # A second cancel would interrupt the browser while it closes.
+        if current["running"] and not current["stopping"]:
+            current["stopping"] = True
+            if "task" in control:
+                control["loop"].call_soon_threadsafe(control["task"].cancel)
+    return jsonify(message="Stopping"), 202
 
 
 @app.get("/status")

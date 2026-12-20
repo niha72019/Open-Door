@@ -82,9 +82,10 @@
     <div class="run-head">
       <div>
         <p class="badge">Recorded test</p>
-        <h2 id="run-title"></h2>
+        <h2 id="run-title" tabindex="-1"></h2>
         <p id="run-task"></p>
       </div>
+      <button type="button" id="stop" class="secondary" hidden>Stop test</button>
       <div id="playback" hidden>
         <button type="button" id="pause" class="secondary">Pause</button>
         <button type="button" id="skip" class="secondary">Skip to results</button>
@@ -149,7 +150,7 @@
   </div>
 </section>
 
-<footer class="wrap quiet">Built with Strands Agents (an AWS open-source project), Google Gemini, Playwright and Flask.</footer>
+<footer class="wrap quiet">Built with Strands Agents (an AWS open-source project) and hosted on Amazon EC2. Uses Google Gemini, Playwright and Flask. The blanket charity is made up.</footer>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

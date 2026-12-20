@@ -5,7 +5,7 @@ would say. Screenshots are for people watching and are never given to the AI.
 """
 from pathlib import Path
 
-from safety import open_browser, open_page
+from safety import finish_first, open_browser, open_page
 
 ALLOWED_KEYS = ["Tab", "Shift+Tab", "Enter", "Space", "ArrowDown", "ArrowUp"]
 SUCCESS_TEXT = "Request received"
@@ -85,10 +85,16 @@ class BlindfoldedBrowser:
     async def press(self, key):
         if key not in ALLOWED_KEYS:
             return f"Not allowed. Use one of: {', '.join(ALLOWED_KEYS)}"
+        return await finish_first(self._press(key))
+
+    async def type(self, text):
+        return await finish_first(self._type(text))
+
+    async def _press(self, key):
         await self.page.keyboard.press(key)
         return await self._record(f"pressed {key}", may_navigate=key in ("Enter", "Space"))
 
-    async def type(self, text):
+    async def _type(self, text):
         await self.page.keyboard.type(text)
         return await self._record(f"typed '{text}'")
 

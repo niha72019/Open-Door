@@ -223,6 +223,7 @@ async def run_test(page, goal=GOAL, real_site=False, show=False, model=None, on_
                 report["problems"] = None
         finally:
             checking.cancel()
+            await asyncio.gather(checking, return_exceptions=True)  # let its browser close
     if real_site:
         done = report["outcome"].strip().lower() == "done"
         ending = "the AI finished the task" if done else "the AI did not finish the task"

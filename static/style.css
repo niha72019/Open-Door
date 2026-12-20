@@ -79,6 +79,7 @@ legend { padding: 0; margin-bottom: 8px; }
 #run, #results { scroll-margin-top: 16px; }
 #run { margin-top: 30px; }
 .run-head { display: flex; justify-content: space-between; align-items: end; gap: 20px; margin-bottom: 14px; }
+#stop { flex: none; padding-block: 9px; }
 #playback { flex: none; display: flex; gap: 10px; }
 .badge { display: none; width: fit-content; margin-bottom: 6px; padding: 2px 12px; border-radius: 6px; background: var(--mustard); font-weight: 700; }
 .replay .badge { display: block; }

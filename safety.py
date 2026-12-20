@@ -123,28 +123,56 @@ async def _only_get(route):
     await (route.continue_() if allowed else route.abort("blockedbyclient"))
 
 
+async def finish_first(work):
+    """Run work to its end even if the test is stopped meanwhile, then stop."""
+    task = asyncio.ensure_future(work)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.wait([task])
+        raise
+
+
+@asynccontextmanager
+async def _launch(**options):
+    # Interrupting Playwright while it starts or closes makes it hang.
+    opened = []
+
+    async def start():
+        opened.append(await async_playwright().start())
+        opened.append(await opened[0].chromium.launch(**options))
+
+    async def close():
+        if len(opened) == 2:
+            await opened[1].close()
+        if opened:
+            await opened[0].stop()
+
+    try:
+        await finish_first(start())
+        yield opened[1]
+    finally:
+        await finish_first(close())
+
+
 @asynccontextmanager
 async def open_browser(real_site=False, show=False, bypass_csp=False):
     """Yield a fresh browser context, locked down when the site is not ours."""
-    async with async_playwright() as playwright:
-        options = {"headless": not show, "slow_mo": 300 if show else 0}
-        if not real_site:
-            browser = await playwright.chromium.launch(**options)
-            try:
-                yield await browser.new_context(viewport=VIEWPORT)
-            finally:
-                await browser.close()
-            return
+    options = {"headless": not show, "slow_mo": 300 if show else 0}
+    if not real_site:
+        async with _launch(**options) as browser:
+            yield await browser.new_context(viewport=VIEWPORT)
+        return
 
-        proxy = await asyncio.start_server(_proxy, "127.0.0.1", 0)
-        port = proxy.sockets[0].getsockname()[1]
-        browser = await playwright.chromium.launch(
+    proxy = await asyncio.start_server(_proxy, "127.0.0.1", 0)
+    port = proxy.sockets[0].getsockname()[1]
+    try:
+        async with _launch(
             **options,
             # <-loopback> stops Chrome skipping the proxy for local addresses.
             proxy={"server": f"http://127.0.0.1:{port}", "bypass": "<-loopback>"},
             args=["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
-        )
-        try:
+        ) as browser:
             context = await browser.new_context(
                 viewport=VIEWPORT, service_workers="block", accept_downloads=False, bypass_csp=bypass_csp
             )
@@ -153,9 +181,8 @@ async def open_browser(real_site=False, show=False, bypass_csp=False):
             await context.route_web_socket("**/*", lambda socket: socket.close())
             yield context
             await context.unroute_all(behavior="ignoreErrors")
-        finally:
-            await browser.close()
-            proxy.close()
+    finally:
+        proxy.close()
 
 
 async def open_page(context, address):
