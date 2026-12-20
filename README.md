@@ -84,7 +84,7 @@ You need Python 3.12 or newer and a [Gemini API key](https://aistudio.google.com
 
 ## Tools used
 
-Strands Agents, Amazon EC2, Google Gemini, Playwright, Flask, Nginx and Gunicorn. Claude was used as an AI coding assistant.
+Strands Agents, Amazon EC2, Google Gemini, Claude, Playwright, Flask, Nginx and Gunicorn. 
 
 The blanket charity in the example is made up.
 
